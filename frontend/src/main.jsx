@@ -133,9 +133,10 @@ function App() {
       <div className="section-heading"><div><span className="step">02</span><h2>Your separated tracks</h2></div><span className="done">SEPARATION COMPLETE</span></div>
       <div className="track-grid">{tracks.map((track, i) => <article className="track" key={track.id}>
         <div className={`track-icon ${i === 0 ? "violet" : "blue"}`}>{i === 0 ? <Mic2/> : <Music2/>}</div>
-        <div className="track-info"><h3>{track.name}</h3><p>WAV audio · Ready to play</p></div>
+        <div className="track-info"><h3>{track.name}</h3><p>MP3 · 320 kbps · Ready to play</p></div>
         <audio controls preload="none" src={track.url}/>
-        <a className="download" href={track.download}><Download size={17}/> Download WAV</a>
+        <a className="download" href={track.download}><Download size={17}/> Download MP3</a>
+        <a className="download wav-download" href={track.wav_download}><Download size={17}/> Download WAV (lossless)</a>
       </article>)}</div>
     </section>}
 
