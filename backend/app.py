@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 
+import imageio_ffmpeg
+
 from flask import Flask, jsonify, request, send_file, abort
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
@@ -78,6 +80,27 @@ def process_audio(job_id, source, target, model):
         if not vocals.exists() or not instrumental.exists():
             raise RuntimeError("Demucs did not create both expected audio tracks.")
 
+        # Keep the lossless WAV stems and create convenient 320 kbps MP3 copies.
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        mp3_tracks = [
+            (vocals, stem_dir / "vocals.mp3"),
+            (instrumental, stem_dir / "no_vocals.mp3"),
+        ]
+        for wav_path, mp3_path in mp3_tracks:
+            conversion = subprocess.run(
+                [
+                    ffmpeg, "-y", "-i", str(wav_path),
+                    "-codec:a", "libmp3lame", "-b:a", "320k",
+                    "-id3v2_version", "3", str(mp3_path)
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15 * 60
+            )
+            if conversion.returncode != 0 or not mp3_path.exists():
+                detail = (conversion.stderr or conversion.stdout or "Unknown FFmpeg error.")[-2000:]
+                raise RuntimeError(f"MP3 conversion failed: {detail}")
+
         update_job(
             job_id,
             status="complete",
@@ -85,8 +108,22 @@ def process_audio(job_id, source, target, model):
             message="Your vocals and instrumental are ready!",
             percent=100,
             tracks=[
-                {"id": "vocals", "name": "Vocals", "url": f"/api/audio/{job_id}/vocals.wav", "download": f"/api/download/{job_id}/vocals.wav"},
-                {"id": "instrumental", "name": "Instrumental", "url": f"/api/audio/{job_id}/no_vocals.wav", "download": f"/api/download/{job_id}/no_vocals.wav"}
+                {
+                    "id": "vocals",
+                    "name": "Vocals",
+                    "url": f"/api/audio/{job_id}/vocals.mp3",
+                    "download": f"/api/download/{job_id}/vocals.mp3",
+                    "wav_url": f"/api/audio/{job_id}/vocals.wav",
+                    "wav_download": f"/api/download/{job_id}/vocals.wav"
+                },
+                {
+                    "id": "instrumental",
+                    "name": "Instrumental",
+                    "url": f"/api/audio/{job_id}/no_vocals.mp3",
+                    "download": f"/api/download/{job_id}/no_vocals.mp3",
+                    "wav_url": f"/api/audio/{job_id}/no_vocals.wav",
+                    "wav_download": f"/api/download/{job_id}/no_vocals.wav"
+                }
             ]
         )
     except subprocess.TimeoutExpired:
@@ -143,17 +180,18 @@ def status(job_id):
 
 @app.get("/api/audio/<job_id>/<filename>")
 def audio(job_id, filename):
-    if filename not in {"vocals.wav", "no_vocals.wav"}:
+    if filename not in {"vocals.wav", "no_vocals.wav", "vocals.mp3", "no_vocals.mp3"}:
         abort(404)
     path = job_path(job_id) / ("mdx_q" if (job_id in jobs and jobs[job_id].get("model") == "mdx_q") else "htdemucs")
     matches = list(path.glob(f"*/{filename}"))
     if not matches:
         abort(404)
-    return send_file(matches[0], mimetype="audio/wav", conditional=True)
+    mimetype = "audio/mpeg" if filename.endswith(".mp3") else "audio/wav"
+    return send_file(matches[0], mimetype=mimetype, conditional=True)
 
 @app.get("/api/download/<job_id>/<filename>")
 def download(job_id, filename):
-    if filename not in {"vocals.wav", "no_vocals.wav"}:
+    if filename not in {"vocals.wav", "no_vocals.wav", "vocals.mp3", "no_vocals.mp3"}:
         abort(404)
     path = job_path(job_id) / ("mdx_q" if (job_id in jobs and jobs[job_id].get("model") == "mdx_q") else "htdemucs")
     matches = list(path.glob(f"*/{filename}"))
