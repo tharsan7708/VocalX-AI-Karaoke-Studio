@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AudioLines, Upload, Music2, Mic2, Download, LoaderCircle, Sparkles, ShieldCheck, Zap, CheckCircle2, AudioWaveform } from "lucide-react";
+import { AudioLines, Upload, Music2, Mic2, Download, LoaderCircle, Sparkles, ShieldCheck, Zap, CheckCircle2, AudioWaveform, Scissors } from "lucide-react";
 import "./style.css";
 import YouTubeConverter from "./YouTubeConverter";
+import MediaCutter from "./MediaCutter";
 
 const steps = [
   { id: "preparing", title: "Preparing audio", detail: "Uploading and checking your track" },
@@ -78,6 +79,8 @@ function App() {
   const percent = status?.percent ?? 0;
 
   if (activeTool === "youtube") return <YouTubeConverter onBack={() => setActiveTool("home")} />;
+  if (activeTool === "mp3cutter") return <MediaCutter mediaType="mp3" onBack={() => setActiveTool("home")} />;
+  if (activeTool === "mp4cutter") return <MediaCutter mediaType="mp4" onBack={() => setActiveTool("home")} />;
 
   if (activeTool === "home") return <main className="shell">
     <nav className="nav"><div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><span>Vocal<span className="accent">X</span></span></div><div className="local"><span className="dot"/> LOCAL STUDIO</div></nav>
@@ -86,7 +89,7 @@ function App() {
       <div className="section-heading"><div><span className="step">TOOLS</span><h2>Choose what you want to do</h2></div></div>
       <button className="tool-tile" onClick={() => setActiveTool("vocal")}><div className="tool-tile-icon"><Mic2 size={25}/></div><div><h3>AI Vocal Remover</h3><p>Separate vocals and instrumentals with the Demucs AI engine and GPU acceleration.</p><span className="tool-available">AVAILABLE NOW</span></div><span className="tool-arrow">→</span></button>
       <button className="tool-tile" onClick={() => setActiveTool("youtube")}><div className="tool-tile-icon youtube-icon"><Music2 size={25}/></div><div><h3>YouTube to MP3 / MP4</h3><p>Convert videos you own or are authorized to download into audio or video files.</p><span className="tool-available">AVAILABLE NOW</span></div><span className="tool-arrow">→</span></button>
-      <div className="future-tools"><span>COMING NEXT</span><p>Audio Converter · Video Converter · More creative utilities</p></div>
+      <button className="tool-tile" onClick={() => setActiveTool("mp3cutter")}><div className="tool-tile-icon"><Scissors size={25}/></div><div><h3>MP3 Audio Cutter</h3><p>Trim an MP3 file by setting precise start and end times.</p><span className="tool-available">AVAILABLE NOW</span></div><span className="tool-arrow">→</span></button>\n      <button className="tool-tile" onClick={() => setActiveTool("mp4cutter")}><div className="tool-tile-icon youtube-icon"><Scissors size={25}/></div><div><h3>MP4 Video Cutter</h3><p>Cut a section from an MP4 video while keeping its audio.</p><span className="tool-available">AVAILABLE NOW</span></div><span className="tool-arrow">→</span></button>\n      <div className="future-tools"><span>COMING NEXT</span><p>Audio Converter · Video Converter · More creative utilities</p></div>
     </section>
     <footer><div><ShieldCheck size={16}/> Your workspace runs locally.</div><span>VOCALX · AI AUDIO & VIDEO STUDIO</span></footer>
   </main>;
