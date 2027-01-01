@@ -259,7 +259,7 @@ def process_youtube(job_id, url, output_format):
 
     options = {
         "outtmpl": str(folder / "%(title).150B.%(ext)s"),
-        "ffmpeg_location": str(Path(ffmpeg).parent),
+        "ffmpeg_location": ffmpeg,
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
