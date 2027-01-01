@@ -344,5 +344,90 @@ def youtube_download(job_id):
     return send_file(path, as_attachment=True, download_name=filename)
 
 
+
+CUTTER_OUTPUTS = OUTPUTS / "cutters"
+CUTTER_OUTPUTS.mkdir(exist_ok=True)
+
+def process_cut(job_id, source, output, start, end, media_type):
+    try:
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        duration = end - start
+        update_job(job_id, stage="cutting", percent=10, message="Preparing your selected section…")
+        command = [ffmpeg, "-y", "-ss", str(start), "-i", str(source), "-t", str(duration)]
+        if media_type == "mp3":
+            command += ["-vn", "-codec:a", "libmp3lame", "-b:a", "320k"]
+        else:
+            command += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+        command += [str(output)]
+        update_job(job_id, percent=25, message="Cutting and encoding your selected section…")
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60 * 60)
+        if result.returncode != 0 or not output.is_file():
+            detail = (result.stderr or result.stdout or "FFmpeg could not cut this file.")[-1800:]
+            raise RuntimeError(detail)
+        update_job(job_id, status="complete", stage="complete", percent=100,
+                   message="Your trimmed file is ready!", file_name=output.name,
+                   download=f"/api/cut/download/{job_id}")
+    except subprocess.TimeoutExpired:
+        update_job(job_id, status="error", stage="error",
+                   message="Cutting took too long. Try a shorter section.", error="Processing timed out.")
+    except Exception as exc:
+        update_job(job_id, status="error", stage="error", message=str(exc)[-1800:], error=str(exc)[-1800:])
+    finally:
+        source.unlink(missing_ok=True)
+
+@app.post("/api/cut")
+def create_cut():
+    uploaded = request.files.get("file")
+    media_type = (request.form.get("media_type") or "").lower()
+    if not uploaded or not uploaded.filename:
+        return jsonify({"error": "Choose a file first."}), 400
+    if media_type not in {"mp3", "mp4"}:
+        return jsonify({"error": "Choose MP3 Cutter or MP4 Cutter."}), 400
+    suffix = Path(secure_filename(uploaded.filename)).suffix.lower()
+    if suffix != "." + media_type:
+        return jsonify({"error": f"Please upload a .{media_type} file."}), 400
+    try:
+        start = float(request.form.get("start", "0"))
+        end = float(request.form.get("end", "0"))
+    except ValueError:
+        return jsonify({"error": "Enter valid start and end times in seconds."}), 400
+    if start < 0 or end <= start or end > 24 * 60 * 60:
+        return jsonify({"error": "End time must be greater than start time (maximum 24 hours)."}), 400
+    job_id = uuid4().hex
+    folder = CUTTER_OUTPUTS / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    source = folder / f"source{suffix}"
+    output = folder / f"VocalX_Cut.{media_type}"
+    uploaded.save(source)
+    with jobs_lock:
+        jobs[job_id] = {"status": "processing", "stage": "preparing", "percent": 2,
+                        "message": "Upload received. Preparing your cut…", "format": media_type}
+    executor.submit(process_cut, job_id, source, output, start, end, media_type)
+    return jsonify({"job_id": job_id, "status": "processing"}), 202
+
+@app.get("/api/cut/status/<job_id>")
+def cut_status(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job.get("format") not in {"mp3", "mp4"}:
+            abort(404)
+        return jsonify(job)
+
+@app.get("/api/cut/download/<job_id>")
+def cut_download(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job.get("status") != "complete" or "file_name" not in job:
+            abort(404)
+        filename = job["file_name"]
+    folder = (CUTTER_OUTPUTS / job_id).resolve()
+    if folder.parent != CUTTER_OUTPUTS.resolve():
+        abort(404)
+    path = (folder / filename).resolve()
+    if path.parent != folder or not path.is_file():
+        abort(404)
+    return send_file(path, as_attachment=True, download_name=filename)
+
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)
