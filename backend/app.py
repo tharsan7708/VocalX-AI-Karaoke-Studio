@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+from yt_dlp import YoutubeDL
 
 import imageio_ffmpeg
 
@@ -234,6 +235,114 @@ def download(job_id, filename):
 @app.errorhandler(413)
 def too_large(_):
     return jsonify({"error": "File is larger than the 200 MB limit."}), 413
+
+
+YOUTUBE_OUTPUTS = OUTPUTS / "youtube"
+YOUTUBE_OUTPUTS.mkdir(exist_ok=True)
+
+def process_youtube(job_id, url, output_format):
+    folder = YOUTUBE_OUTPUTS / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+    def progress_hook(data):
+        state = data.get("status")
+        if state == "downloading":
+            total = data.get("total_bytes") or data.get("total_bytes_estimate")
+            downloaded = data.get("downloaded_bytes", 0)
+            pct = min(95, int(downloaded * 95 / total)) if total else 5
+            update_job(job_id, stage="downloading", percent=pct,
+                       message=f"Downloading media… {pct}%")
+        elif state == "finished":
+            update_job(job_id, stage="processing", percent=96,
+                       message="Finalizing your file…")
+
+    options = {
+        "outtmpl": str(folder / "%(title).150B.%(ext)s"),
+        "ffmpeg_location": str(Path(ffmpeg).parent),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "progress_hooks": [progress_hook],
+        "restrictfilenames": True,
+    }
+    if output_format == "mp3":
+        options.update({
+            "format": "bestaudio/best",
+            "postprocessors": [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "320",
+            }],
+        })
+    else:
+        options.update({
+            "format": "bestvideo*+bestaudio/best",
+            "merge_output_format": "mp4",
+        })
+    try:
+        update_job(job_id, stage="downloading", percent=2,
+                   message="Connecting to the video source…")
+        with YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=True)
+            title = info.get("title", "VocalX_download")
+        matches = list(folder.glob("*.mp3" if output_format == "mp3" else "*.mp4"))
+        if not matches:
+            raise RuntimeError("The converter did not produce the requested file. The video may not provide a compatible format.")
+        output = matches[0]
+        update_job(job_id, status="complete", stage="complete", percent=100,
+                   message="Your file is ready!",
+                   file_name=output.name, title=title,
+                   download=f"/api/youtube/download/{job_id}")
+    except Exception as exc:
+        update_job(job_id, status="error", stage="error",
+                   message=str(exc)[-1800:], error=str(exc)[-1800:])
+
+@app.post("/api/youtube/convert")
+def youtube_convert():
+    data = request.get_json(silent=True) or {}
+    url = (data.get("url") or "").strip()
+    output_format = (data.get("format") or "mp3").lower()
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in {"http", "https"} or host not in {
+        "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be"
+    }:
+        return jsonify({"error": "Enter a valid YouTube video URL."}), 400
+    if output_format not in {"mp3", "mp4"}:
+        return jsonify({"error": "Choose MP3 or MP4."}), 400
+    job_id = uuid4().hex
+    with jobs_lock:
+        jobs[job_id] = {"status": "processing", "stage": "preparing",
+                        "percent": 1, "message": "Preparing your YouTube link…",
+                        "format": output_format}
+    executor.submit(process_youtube, job_id, url, output_format)
+    return jsonify({"job_id": job_id, "status": "processing"}), 202
+
+@app.get("/api/youtube/status/<job_id>")
+def youtube_status(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or "format" not in job:
+            abort(404)
+        return jsonify(job)
+
+@app.get("/api/youtube/download/<job_id>")
+def youtube_download(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job.get("status") != "complete" or "file_name" not in job:
+            abort(404)
+        filename = job["file_name"]
+    folder = (YOUTUBE_OUTPUTS / job_id).resolve()
+    if folder.parent != YOUTUBE_OUTPUTS.resolve():
+        abort(404)
+    path = (folder / filename).resolve()
+    if path.parent != folder or not path.is_file():
+        abort(404)
+    return send_file(path, as_attachment=True, download_name=filename)
+
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5000, debug=False)
