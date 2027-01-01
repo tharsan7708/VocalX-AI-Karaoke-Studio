@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AudioLines, Upload, Music2, Mic2, Download, LoaderCircle, Sparkles, ShieldCheck, Zap, CheckCircle2, AudioWaveform } from "lucide-react";
 import "./style.css";
+import YouTubeConverter from "./YouTubeConverter";
 
 const steps = [
   { id: "preparing", title: "Preparing audio", detail: "Uploading and checking your track" },
@@ -20,6 +21,7 @@ function App() {
   const [error, setError] = useState("");
   const [tracks, setTracks] = useState([]);
   const [dragging, setDragging] = useState(false);
+  const [activeTool, setActiveTool] = useState("home");
 
   useEffect(() => () => clearInterval(pollRef.current), []);
 
@@ -75,10 +77,24 @@ function App() {
   const activeIndex = Math.max(0, steps.findIndex(step => step.id === status?.stage));
   const percent = status?.percent ?? 0;
 
+  if (activeTool === "youtube") return <YouTubeConverter onBack={() => setActiveTool("home")} />;
+
+  if (activeTool === "home") return <main className="shell">
+    <nav className="nav"><div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><span>Vocal<span className="accent">X</span></span></div><div className="local"><span className="dot"/> LOCAL STUDIO</div></nav>
+    <section className="hero"><div className="eyebrow"><Sparkles size={14}/> YOUR CREATIVE WORKSPACE</div><h1>Welcome to<br/><span>VocalX Studio.</span></h1><p className="sub">A collection of audio and video tools, running privately on your computer.</p></section>
+    <section className="tool-dashboard">
+      <div className="section-heading"><div><span className="step">TOOLS</span><h2>Choose what you want to do</h2></div></div>
+      <button className="tool-tile" onClick={() => setActiveTool("vocal")}><div className="tool-tile-icon"><Mic2 size={25}/></div><div><h3>AI Vocal Remover</h3><p>Separate vocals and instrumentals with the Demucs AI engine and GPU acceleration.</p><span className="tool-available">AVAILABLE NOW</span></div><span className="tool-arrow">→</span></button>
+      <button className="tool-tile" onClick={() => setActiveTool("youtube")}><div className="tool-tile-icon youtube-icon"><Music2 size={25}/></div><div><h3>YouTube to MP3 / MP4</h3><p>Convert videos you own or are authorized to download into audio or video files.</p><span className="tool-available">AVAILABLE NOW</span></div><span className="tool-arrow">→</span></button>
+      <div className="future-tools"><span>COMING NEXT</span><p>Audio Converter · Video Converter · More creative utilities</p></div>
+    </section>
+    <footer><div><ShieldCheck size={16}/> Your workspace runs locally.</div><span>VOCALX · AI AUDIO & VIDEO STUDIO</span></footer>
+  </main>;
+
   return <main className="shell">
     <nav className="nav">
       <div className="brand"><div className="brand-icon"><AudioLines size={22}/></div><span>Vocal<span className="accent">X</span></span></div>
-      <div className="local"><span className="dot"/> LOCAL STUDIO</div>
+      <div className="nav-actions"><button className="back-button" onClick={() => setActiveTool("home")}>All tools</button><div className="local"><span className="dot"/> LOCAL STUDIO</div></div>
     </nav>
     <section className="hero">
       <div className="eyebrow"><Sparkles size={14}/> AI-POWERED AUDIO SEPARATION</div>
