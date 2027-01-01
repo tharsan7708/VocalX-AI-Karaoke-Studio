@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 import shutil
 import subprocess
@@ -19,6 +21,15 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
 CORS(app, resources={r"/api/*": {"origins": ["http://127.0.0.1:5173", "http://localhost:5173"]}})
 
+executor = ThreadPoolExecutor(max_workers=1)
+jobs = {}
+jobs_lock = Lock()
+
+def update_job(job_id, **values):
+    with jobs_lock:
+        if job_id in jobs:
+            jobs[job_id].update(values)
+
 def job_path(job_id):
     if not job_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in job_id):
         abort(404)
@@ -26,6 +37,66 @@ def job_path(job_id):
     if path.parent != OUTPUTS.resolve():
         abort(404)
     return path
+
+def process_audio(job_id, source, target, model):
+    try:
+        update_job(job_id, stage="loading", message="Loading the AI separation model…", percent=8)
+        command = [
+            sys.executable, "-m", "demucs",
+            "--two-stems=vocals",
+            "-n", model,
+            "--shifts", "0",
+            "--overlap", "0.1",
+            "--out", str(target),
+            str(source)
+        ]
+        update_job(
+            job_id,
+            stage="separating",
+            message="Extracting vocals and separating the instrumental…",
+            percent=15
+        )
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=60 * 60
+        )
+        if result.returncode != 0:
+            message = (result.stderr or result.stdout or "Demucs could not process this audio.")[-3000:]
+            update_job(job_id, status="error", stage="error", message=message, error=message)
+            shutil.rmtree(target, ignore_errors=True)
+            return
+
+        update_job(job_id, stage="exporting", message="Creating and saving your audio tracks…", percent=92)
+        candidates = list(target.glob(f"{model}/*"))
+        if not candidates:
+            raise RuntimeError("Separation finished but output files were not found.")
+        stem_dir = candidates[0]
+        vocals = stem_dir / "vocals.wav"
+        instrumental = stem_dir / "no_vocals.wav"
+        if not vocals.exists() or not instrumental.exists():
+            raise RuntimeError("Demucs did not create both expected audio tracks.")
+
+        update_job(
+            job_id,
+            status="complete",
+            stage="complete",
+            message="Your vocals and instrumental are ready!",
+            percent=100,
+            tracks=[
+                {"id": "vocals", "name": "Vocals", "url": f"/api/audio/{job_id}/vocals.wav", "download": f"/api/download/{job_id}/vocals.wav"},
+                {"id": "instrumental", "name": "Instrumental", "url": f"/api/audio/{job_id}/no_vocals.wav", "download": f"/api/download/{job_id}/no_vocals.wav"}
+            ]
+        )
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(target, ignore_errors=True)
+        update_job(job_id, status="error", stage="error", message="Processing took too long. Try a shorter audio file.", error="Processing timed out.")
+    except Exception as exc:
+        update_job(job_id, status="error", stage="error", message=str(exc), error=str(exc))
+        shutil.rmtree(target, ignore_errors=True)
+    finally:
+        source.unlink(missing_ok=True)
 
 @app.get("/api/health")
 def health():
@@ -42,52 +113,39 @@ def separate():
     if suffix not in ALLOWED:
         return jsonify({"error": "Unsupported format. Use MP3, WAV, FLAC, M4A, AAC or OGG."}), 400
 
+    quality = request.form.get("quality", "fast")
+    model = "mdx_q" if quality == "fast" else "htdemucs"
     job_id = uuid4().hex
     source = UPLOADS / f"{job_id}{suffix}"
     target = OUTPUTS / job_id
     target.mkdir(parents=True, exist_ok=True)
     uploaded.save(source)
 
-    command = [
-        sys.executable, "-m", "demucs",
-        "--two-stems=vocals", "-n", "htdemucs",
-        "--out", str(target), str(source)
-    ]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=60 * 60)
-        if result.returncode != 0:
-            message = (result.stderr or result.stdout or "Demucs could not process this audio.")[-2500:]
-            shutil.rmtree(target, ignore_errors=True)
-            return jsonify({"error": message}), 500
-
-        candidates = list(target.glob("htdemucs/*"))
-        if not candidates:
-            return jsonify({"error": "Separation finished but output files were not found."}), 500
-        stem_dir = candidates[0]
-        vocals = stem_dir / "vocals.wav"
-        instrumental = stem_dir / "no_vocals.wav"
-        if not vocals.exists() or not instrumental.exists():
-            return jsonify({"error": "Demucs did not create both expected stems."}), 500
-
-        return jsonify({
-            "job_id": job_id,
+    with jobs_lock:
+        jobs[job_id] = {
+            "status": "processing",
+            "stage": "preparing",
+            "message": "Upload received. Preparing your audio…",
+            "percent": 3,
             "source_name": original_name,
-            "tracks": [
-                {"id": "vocals", "name": "Vocals", "url": f"/api/audio/{job_id}/vocals.wav", "download": f"/api/download/{job_id}/vocals.wav"},
-                {"id": "instrumental", "name": "Instrumental", "url": f"/api/audio/{job_id}/no_vocals.wav", "download": f"/api/download/{job_id}/no_vocals.wav"}
-            ]
-        })
-    except subprocess.TimeoutExpired:
-        shutil.rmtree(target, ignore_errors=True)
-        return jsonify({"error": "Processing took too long. Try a shorter audio file."}), 500
-    finally:
-        source.unlink(missing_ok=True)
+            "model": model
+        }
+    executor.submit(process_audio, job_id, source, target, model)
+    return jsonify({"job_id": job_id, "status": "processing"}), 202
+
+@app.get("/api/status/<job_id>")
+def status(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            abort(404)
+        return jsonify(job)
 
 @app.get("/api/audio/<job_id>/<filename>")
 def audio(job_id, filename):
     if filename not in {"vocals.wav", "no_vocals.wav"}:
         abort(404)
-    path = job_path(job_id) / "htdemucs"
+    path = job_path(job_id) / ("mdx_q" if (job_id in jobs and jobs[job_id].get("model") == "mdx_q") else "htdemucs")
     matches = list(path.glob(f"*/{filename}"))
     if not matches:
         abort(404)
@@ -97,7 +155,7 @@ def audio(job_id, filename):
 def download(job_id, filename):
     if filename not in {"vocals.wav", "no_vocals.wav"}:
         abort(404)
-    path = job_path(job_id) / "htdemucs"
+    path = job_path(job_id) / ("mdx_q" if (job_id in jobs and jobs[job_id].get("model") == "mdx_q") else "htdemucs")
     matches = list(path.glob(f"*/{filename}"))
     if not matches:
         abort(404)
