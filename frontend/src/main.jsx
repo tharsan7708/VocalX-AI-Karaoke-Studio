@@ -111,8 +111,8 @@ function App() {
       </button>
 
       {busy && <div className="progress-panel">
-        <div className="progress-top"><div><span className="live-dot"/> LIVE PROCESSING</div><strong>{status?.stage === "separating" ? "AI WORKING" : `${percent}%`}</strong></div>
-        <div className="progress-track"><div className={`progress-fill ${status?.stage === "separating" ? "indeterminate" : ""}`} style={{width: status?.stage === "separating" ? "42%" : `${Math.max(5, percent)}%`}}/></div>
+        <div className="progress-top"><div><span className="live-dot"/> LIVE PROCESSING</div><strong>{`${percent}%`}</strong></div>
+        <div className="progress-track"><div className="progress-fill" style={{width: `${Math.max(5, percent)}%`}}/></div>
         <h3>{status?.message || "Preparing your audio…"}</h3>
         <p className="progress-note">Keep VocalX open while your computer processes the song.</p>
         <div className="steps">{steps.map((step, index) => {
