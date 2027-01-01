@@ -54,3 +54,28 @@ button{font:inherit}.shell{max-width:1040px;margin:auto;padding:0 34px}.nav{heig
 .cutter-time input:focus{border-color:#9b78ff}
 .cutter-time small{font-size:9px;color:#858196}
 @media(max-width:620px){.cutter-time-grid{grid-template-columns:1fr 1fr}.cutter-time{padding:10px}.cutter-time input{font-size:15px}}
+
+
+.cutter-workspace{max-width:900px}
+.editor-panel{margin-top:18px;border:1px solid #ffffff18;border-radius:14px;overflow:hidden;background:#101d35}
+.editor-toolbar{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 15px;background:#142342;color:#b8c9e7;font-size:10px;letter-spacing:1px;font-weight:700}
+.editor-toolbar span,.editor-toolbar button{display:flex;align-items:center;gap:8px}
+.editor-toolbar button{border:0;background:transparent;color:#c2cce0;cursor:pointer;font-size:11px}
+.editor-toolbar button:disabled{opacity:.5}
+.cutter-preview{display:block;width:100%;max-height:390px;background:#080b12}
+.cutter-audio{display:block;width:calc(100% - 28px);margin:16px 14px}
+.wave-area{position:relative;margin:0 14px 10px;padding:24px 12px 13px;border-left:7px solid #18d8e9;border-right:7px solid #18d8e9;border-radius:4px;background:linear-gradient(180deg,#07517a,#123d69);min-height:155px;overflow:hidden}
+.wave-name{position:absolute;top:10px;left:0;right:0;text-align:center;color:#27a8c3;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 10px}
+.wave-bars{height:92px;display:flex;align-items:center;justify-content:space-between;gap:2px;padding-top:14px}
+.wave-bars span{display:block;flex:1;min-width:1px;border-radius:2px;background:#16e6a3;opacity:.9}
+.wave-times{display:flex;justify-content:space-between;color:#20d9e8;font-size:11px;margin-top:8px}
+.range-controls{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:12px 16px 16px;background:#12294d}
+.range-controls label{display:flex;flex-direction:column;gap:8px;color:#aabbd5;font-size:10px;letter-spacing:.7px;font-weight:700}
+.range-controls label span{display:flex;justify-content:space-between;align-items:center}
+.range-controls b{color:#f4f7ff;font-size:12px;letter-spacing:0}
+.range-controls input{width:100%;accent-color:#16d5e8;cursor:pointer}
+.editor-actions{display:flex;justify-content:space-between;align-items:center;padding:0 16px 16px;background:#12294d;color:#aebed8;font-size:11px}
+.editor-actions button{display:flex;align-items:center;gap:8px;padding:10px 14px;border:0;border-radius:8px;background:#172d55;color:#fff;cursor:pointer}
+.editor-actions button:disabled{opacity:.5}
+.editor-actions strong{color:#fff}
+@media(max-width:620px){.cutter-workspace{padding:14px}.wave-area{margin-left:8px;margin-right:8px}.wave-bars{height:70px}.range-controls{grid-template-columns:1fr;gap:12px}.editor-actions{gap:10px;align-items:flex-start;flex-direction:column}}
