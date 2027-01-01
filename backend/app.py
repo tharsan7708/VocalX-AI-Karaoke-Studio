@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
+import re
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,7 @@ def job_path(job_id):
         abort(404)
     return path
 
-def process_audio(job_id, source, target, model):
+def process_audio(job_id, source, target, model, source_name):
     try:
         update_job(job_id, stage="loading", message="Loading the AI separation model…", percent=8)
         command = [
@@ -59,14 +60,39 @@ def process_audio(job_id, source, target, model):
             message="Extracting vocals and separating the instrumental…",
             percent=15
         )
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=60 * 60
+        total_passes = 4 if model == "mdx_q" else 1
+        completed_passes = 0
+        output_tail = ""
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=0
         )
-        if result.returncode != 0:
-            message = (result.stderr or result.stdout or "Demucs could not process this audio.")[-3000:]
+        current_line = ""
+        while True:
+            char = process.stdout.read(1)
+            if char == "":
+                break
+            if char in "\\r\\n":
+                output_tail = (output_tail + current_line + "\\n")[-6000:]
+                match = re.search(r"(\\d{1,3})%", current_line)
+                if match:
+                    pass_percent = min(100, int(match.group(1)))
+                    if pass_percent >= 100:
+                        completed_passes = min(total_passes, completed_passes + 1)
+                    fraction = (completed_passes if pass_percent >= 100 else completed_passes + pass_percent / 100) / total_passes
+                    overall = min(88, 15 + int(fraction * 73))
+                    update_job(job_id, stage="separating", percent=overall,
+                               message=f"Extracting vocals and instrumental… {overall}%")
+                current_line = ""
+            else:
+                current_line += char
+                if len(current_line) > 12000:
+                    current_line = current_line[-6000:]
+        if current_line:
+            output_tail = (output_tail + current_line)[-6000:]
+        return_code = process.wait()
+        if return_code != 0:
+            message = (output_tail or "Demucs could not process this audio.")[-3000:]
             update_job(job_id, status="error", stage="error", message=message, error=message)
             shutil.rmtree(target, ignore_errors=True)
             return
@@ -76,17 +102,22 @@ def process_audio(job_id, source, target, model):
         if not candidates:
             raise RuntimeError("Separation finished but output files were not found.")
         stem_dir = candidates[0]
-        vocals = stem_dir / "vocals.wav"
-        instrumental = stem_dir / "no_vocals.wav"
-        if not vocals.exists() or not instrumental.exists():
+        vocals_raw = stem_dir / "vocals.wav"
+        instrumental_raw = stem_dir / "no_vocals.wav"
+        if not vocals_raw.exists() or not instrumental_raw.exists():
             raise RuntimeError("Demucs did not create both expected audio tracks.")
 
-        # Keep the lossless WAV stems and create convenient 320 kbps MP3 copies.
+        words = Path(source_name).stem.replace("_", " ").split()
+        prefix = secure_filename("_".join(words[:4])) or "VocalX_Track"
+        vocals = stem_dir / f"{prefix}_Vocals.wav"
+        instrumental = stem_dir / f"{prefix}_Instrumental.wav"
+        vocals_raw.replace(vocals)
+        instrumental_raw.replace(instrumental)
+
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-        mp3_tracks = [
-            (vocals, stem_dir / "vocals.mp3"),
-            (instrumental, stem_dir / "no_vocals.mp3"),
-        ]
+        vocals_mp3 = stem_dir / f"{prefix}_Vocals.mp3"
+        instrumental_mp3 = stem_dir / f"{prefix}_Instrumental.mp3"
+        mp3_tracks = [(vocals, vocals_mp3), (instrumental, instrumental_mp3)]
         for wav_path, mp3_path in mp3_tracks:
             conversion = subprocess.run(
                 [
@@ -112,18 +143,18 @@ def process_audio(job_id, source, target, model):
                 {
                     "id": "vocals",
                     "name": "Vocals",
-                    "url": f"/api/audio/{job_id}/vocals.mp3",
-                    "download": f"/api/download/{job_id}/vocals.mp3",
-                    "wav_url": f"/api/audio/{job_id}/vocals.wav",
-                    "wav_download": f"/api/download/{job_id}/vocals.wav"
+                    "url": f"/api/audio/{job_id}/{vocals_mp3.name}",
+                    "download": f"/api/download/{job_id}/{vocals_mp3.name}",
+                    "wav_url": f"/api/audio/{job_id}/{vocals.name}",
+                    "wav_download": f"/api/download/{job_id}/{vocals.name}"
                 },
                 {
                     "id": "instrumental",
                     "name": "Instrumental",
-                    "url": f"/api/audio/{job_id}/no_vocals.mp3",
-                    "download": f"/api/download/{job_id}/no_vocals.mp3",
-                    "wav_url": f"/api/audio/{job_id}/no_vocals.wav",
-                    "wav_download": f"/api/download/{job_id}/no_vocals.wav"
+                    "url": f"/api/audio/{job_id}/{instrumental_mp3.name}",
+                    "download": f"/api/download/{job_id}/{instrumental_mp3.name}",
+                    "wav_url": f"/api/audio/{job_id}/{instrumental.name}",
+                    "wav_download": f"/api/download/{job_id}/{instrumental.name}"
                 }
             ]
         )
@@ -168,7 +199,7 @@ def separate():
             "source_name": original_name,
             "model": model
         }
-    executor.submit(process_audio, job_id, source, target, model)
+    executor.submit(process_audio, job_id, source, target, model, original_name)
     return jsonify({"job_id": job_id, "status": "processing"}), 202
 
 @app.get("/api/status/<job_id>")
@@ -181,7 +212,7 @@ def status(job_id):
 
 @app.get("/api/audio/<job_id>/<filename>")
 def audio(job_id, filename):
-    if filename not in {"vocals.wav", "no_vocals.wav", "vocals.mp3", "no_vocals.mp3"}:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,180}[.](?:wav|mp3)", filename):
         abort(404)
     path = job_path(job_id) / ("mdx_q" if (job_id in jobs and jobs[job_id].get("model") == "mdx_q") else "htdemucs")
     matches = list(path.glob(f"*/{filename}"))
@@ -192,7 +223,7 @@ def audio(job_id, filename):
 
 @app.get("/api/download/<job_id>/<filename>")
 def download(job_id, filename):
-    if filename not in {"vocals.wav", "no_vocals.wav", "vocals.mp3", "no_vocals.mp3"}:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,180}[.](?:wav|mp3)", filename):
         abort(404)
     path = job_path(job_id) / ("mdx_q" if (job_id in jobs and jobs[job_id].get("model") == "mdx_q") else "htdemucs")
     matches = list(path.glob(f"*/{filename}"))
