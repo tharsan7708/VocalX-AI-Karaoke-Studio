@@ -45,6 +45,7 @@ def process_audio(job_id, source, target, model):
         update_job(job_id, stage="loading", message="Loading the AI separation model…", percent=8)
         command = [
             sys.executable, "-m", "demucs",
+            "--device", "cuda",
             "--two-stems=vocals",
             "-n", model,
             "--shifts", "0",
